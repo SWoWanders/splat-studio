@@ -1,0 +1,9 @@
+{
+  "appId": "io.github.swowanders.splatstudio",
+  "appName": "Splat Studio",
+  "webDir": "www",
+  "backgroundColor": "#101418",
+  "android": {
+    "allowMixedContent": false
+  }
+}

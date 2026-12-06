@@ -2384,13 +2384,17 @@ function currentEye(){return walk.on?[walk.p[0],walk.p[1]+EYE,walk.p[2]]:orbitEy
 function currentTarget(){if(!walk.on)return cam.target;const e=currentEye(),cp=Math.cos(walk.pitch);return [e[0]+Math.sin(walk.yaw)*cp,e[1]+Math.sin(walk.pitch),e[2]+Math.cos(walk.yaw)*cp];}
 let W=1,H=1,focal=1;
 function resize(){const dpr=Math.min(window.devicePixelRatio||1,1.6);W=cv.clientWidth||innerWidth;H=cv.clientHeight||innerHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);gl.viewport(0,0,cv.width,cv.height);
-  focal=0.5*H/Math.tan((W<H?62:55)*Math.PI/360);const zn=0.05,zf=600;
-  gl.uniformMatrix4fv(U.projection,false,[2*focal/W,0,0,0,0,-2*focal/H,0,0,0,0,zf/(zf-zn),1,0,0,-(zf*zn)/(zf-zn),0]);gl.uniform2fv(U.focal,[focal,focal]);gl.uniform2fv(U.viewport,[W,H]);}
+  focal=0.5*H/Math.tan((W<H?62:55)*Math.PI/360);setMainProj();gl.uniform2fv(U.focal,[focal,focal]);gl.uniform2fv(U.viewport,[W,H]);}
+/* keep the picture centred in the part of the screen the controls don't cover */
+let VSH=0;function setMainProj(){const zn=0.05,zf=600;gl.uniformMatrix4fv(U.projection,false,[2*focal/W,0,0,0,0,-2*focal/H,0,0,0,2*VSH/H,zf/(zf-zn),1,0,0,-(zf*zn)/(zf-zn),0]);}
+function viewShiftTarget(){if(walk.on)return 0;const s=$('#sheet');if(!s||s.hidden)return 0;const r=s.getBoundingClientRect();if(r.width<W*0.8||r.top<H*0.25||r.top>=H-4)return 0;
+  const top=56,c=(top+r.top)/2;return Math.max(0,H/2-c);}
 function homeCamera(){if(!BASE)return;const sp=BASE.spawn;const b=BASE.bounds;const c=[(b[0][0]+b[1][0])/2,b[0][1]+(b[1][1]-b[0][1])*0.3,(b[0][2]+b[1][2])/2],L=Math.max(2,b[1][0]-b[0][0],b[1][2]-b[0][2]);
   let eye,tgt;const inside=['room','level'].includes(CUR.scale);
   if(sp&&inside){eye=sp.pos.slice();tgt=sp.look.slice();}
   else{let dir=sp?norm(sub(sp.pos,sp.look)):[0,0,1];dir=norm([dir[0],0,dir[2]]);if(!isFinite(dir[0]))dir=[0,0,1];
-    const r=['object','effect'].includes(CUR.scale)?Math.max(3,L*1.05):L*0.72,el=['object','effect'].includes(CUR.scale)?0.32:0.42;
+    let r=['object','effect'].includes(CUR.scale)?Math.max(3,L*1.05):L*0.72;const el=['object','effect'].includes(CUR.scale)?0.32:0.42;
+    const vt=viewShiftTarget(),k=vt>0?Math.min(1.7,Math.max(1,H*0.55/Math.max(120,H-2*vt-112))):1;r*=k;
     tgt=c;eye=[c[0]+dir[0]*r*Math.cos(el),c[1]+r*Math.sin(el),c[2]+dir[2]*r*Math.cos(el)];}
   if(eye.some(v=>!isFinite(v))||tgt.some(v=>!isFinite(v))){tgt=c;eye=[c[0],c[1]+L*0.35,c[2]+L*0.95];}
   HOME={eye,tgt};setOrbit(eye,tgt);}
@@ -2464,6 +2468,7 @@ function walkStep(dt){let mx=0,my=0;const k=walk.keys;
 /* ---------- render loop ---------- */
 let last=performance.now(),tAnim=0,fps=60,lastStat=0;const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function frame(now){if(captureMode){requestAnimationFrame(frame);return;}const dt=Math.min(0.05,(now-last)/1000);last=now;fps=fps*0.92+(1/Math.max(dt,1e-3))*0.08;
+  {const tv=viewShiftTarget();if(Math.abs(tv-VSH)>0.5){VSH+=(tv-VSH)*Math.min(1,dt*7);if(Math.abs(tv-VSH)<0.5)VSH=tv;setMainProj();}}
   if(walk.on&&BASE)walkStep(dt);else if(autoOrbit&&!reduceMotion){cam.yaw+=dt*0.08;sortDirty=true;}
   const V=lookMatrix(currentEye(),currentTarget());
   if(sortDirty&&!sortBusy&&BASE){sortBusy=true;sortDirty=false;sorter.postMessage({view:V});}
@@ -2485,6 +2490,7 @@ function onBuilt(e){const d=e.data;if(d.id!==buildId)return;if(d.progress!=null)
   busy(false);if(d.error){toast('Build failed: '+d.error.split('\n')[0],true);console.error(d.error);return;}
   BASE=d;saveAsCache.clear();applyBg();
   F=applyStyle(BASE,state);upload(F);if(pendingCam){homeCamera();if(walk.on)exitWalk();}
+  if(editState&&editState.cur===CUR)editFade();
   renderRecipe();if(d.warnings.length)toast(d.warnings[0]+(d.warnings.length>1?' (+'+(d.warnings.length-1)+' more in Recipe)':''),true);
   $('#fmtSplatv').hidden=!CUR.animated;const ab=afterBuild;afterBuild=[];for(const f of ab)setTimeout(f,60);}
 function applyBg(){if(!BASE)return;const S=LOOK_STYLES[state.look.style],bg=S&&S.bg||BASE.bg,st=document.getElementById('stage').style;st.setProperty('--bgTop',bg[0]);st.setProperty('--bgBot',bg[1]);}
@@ -2520,7 +2526,7 @@ function saveAsPanel(e,i){const box=document.createElement('div');box.className=
   box.innerHTML=`<b>Save “${String(name).replace(/[<&]/g,'')}” on its own</b>
   <label class="toggle"><span>Centre at the origin<br><small class="note">Sits on the ground at 0,0,0, ready to drop into a game</small></span><input type="checkbox" data-o="centre" checked></label>
   <label class="toggle"><span>Full detail<br><small class="note">Rebuilds it alone using the whole splat budget. Off = exactly as it is in this scene</small></span><input type="checkbox" data-o="full" checked></label>
-  <div class="fmts"><button class="btn" data-f="ply">.ply</button><button class="btn" data-f="splat">.splat</button><button class="btn" data-f="spz">.spz</button>${CUR.animated?'<button class="btn" data-f="splatv">.splatv</button>':''}<button class="btn" data-f="recipe">Recipe</button><button class="btn" data-f="coll">Collision</button></div>
+  <div class="fmts"><button class="btn" data-f="ply">.ply</button><button class="btn" data-f="splat">.splat</button><button class="btn" data-f="spz">.spz</button>${CUR.animated?'<button class="btn" data-f="splatv">.splatv</button>':''}<button class="btn" data-f="recipe">Recipe</button><button class="btn" data-f="coll">Collision</button><button class="btn" data-f="glb">.glb model</button><button class="btn" data-f="obj">.obj</button><button class="btn" data-f="stl">.stl print</button></div>
   <button class="btn" data-lib>➕ Add to my library</button>
   <p class="status" data-s></p>`;
   const st=box.querySelector('[data-s]'),opt=k=>box.querySelector(`[data-o="${k}"]`).checked;box.querySelector('[data-lib]').onclick=()=>saveElementToLibrary(e,i);
@@ -2530,10 +2536,13 @@ function saveAsPanel(e,i){const box=document.createElement('div');box.className=
         st.textContent='Recipe with just this element · '+base+'-recipe.json';await saveFile(base+'-recipe.json',JSON.stringify({title:name,scale:CUR.scale,animated:CUR.animated,sky:CUR.sky,spawn:{pos:[0,1.6,6],look:[0,1,0]},elements:[el]},null,1));}
       else{if(f!=='coll'&&!opt('full'))st.textContent='Cutting it out of the scene…';else st.textContent='Building it on its own…';
         const D=await saveAsData(e,i,f==='coll'?true:opt('full'),opt('centre'));let fname,bytes;
-        if(f==='ply'){fname=base+'.ply';bytes=writePly(D.F,down);}else if(f==='splat'){fname=base+'.splat';bytes=writeSplat(D.F,down);}else if(f==='spz'){fname=base+'.spz';bytes=await writeSpz(D.F);}
+        if(f==='glb'||f==='obj'||f==='stl'){st.textContent='Making the mesh…';await new Promise(r=>setTimeout(r,30));const parts=await meshOneElement(D.F,String(name),{detail:MESH.detail,smooth:true});const [mv,mt]=meshCount(parts);
+          fname=base+'.'+f;bytes=f==='glb'?writeGLB(parts,String(name)):f==='obj'?writeOBJ(parts,String(name)):writeSTL(parts,+(document.querySelector('#meshMM')||{}).value||120);
+          D.meshMsg=(mt>=1000?Math.round(mt/1000)+'k':mt)+' triangles · '+fname;}
+        else if(f==='ply'){fname=base+'.ply';bytes=writePly(D.F,down);}else if(f==='splat'){fname=base+'.splat';bytes=writeSplat(D.F,down);}else if(f==='spz'){fname=base+'.spz';bytes=await writeSpz(D.F);}
         else if(f==='splatv'){fname=base+'.splatv';bytes=writeSplatv(D.F,down,D.eye,D.target);}
         else{if(!D.coll){throw new Error('No collision data for this element.');}fname=base+'-collision.json';bytes=JSON.stringify(collisionJSON({coll:D.coll,spawn:null},{title:name,spawn:{pos:[0,1.6,6],look:[0,1,0]}}));}
-        st.textContent=(D.F.n>=1000?Math.round(D.F.n/1000)+'k':D.F.n)+' splats'+(D.full?' (full detail)':' (as in the scene)')+' · '+fname;await saveFile(fname,bytes);}}
+        st.textContent=(f==='glb'||f==='obj'||f==='stl')?D.meshMsg:(D.F.n>=1000?Math.round(D.F.n/1000)+'k':D.F.n)+' splats'+(D.full?' (full detail)':' (as in the scene)')+' · '+fname;await saveFile(fname,bytes);}}
     catch(err){st.textContent='';toast('Could not save it: '+err.message,true);}b.disabled=false;b.textContent=old;});
   return box;}
 /* ---------- edit one element: transform, flip, colours, settings; live preview, save or discard ---------- */
@@ -2542,8 +2551,20 @@ const MAT_LIST=['plain','plaster','paint','stone','rock','concrete','brick','woo
 const EDIT_SKIP=new Set(['type','name','pos','position','yaw','rot','scale','flipX','flipY','tint','tintAmount','brightness','hidden','focus','detail','motion','elements','items','item','levels','rooms','doors','windows','grid','cover','voids','holes','points','colors','gw','gh','cell','level','colliders','collide','animated']);
 const isHex=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v.trim());const hex6=v=>{v=String(v||'').trim();if(/^#[0-9a-f]{3}$/i.test(v))v='#'+v.slice(1).split('').map(c=>c+c).join('');return isHex(v)?v.toLowerCase():'#888888';};
 const nice=k=>String(k).replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
-function openEditor(i){const e=CUR.elements[i];if(!e)return;saveAsOpen=-1;editOpen=i;editState={i,cur:CUR,orig:JSON.parse(JSON.stringify(e)),draft:JSON.parse(JSON.stringify(e)),node:null,timer:0,keepSize:true,oldBox:(BASE&&!BASE.cutaway?elementBoxes()[i]:null)};renderRecipe();}
-function closeEditor(){editOpen=-1;editState=null;renderRecipe();}
+function openEditor(i){const e=CUR.elements[i];if(!e)return;saveAsOpen=-1;editOpen=i;editState={i,cur:CUR,orig:JSON.parse(JSON.stringify(e)),draft:JSON.parse(JSON.stringify(e)),node:null,timer:0,keepSize:true,fade:true,camBack:{target:cam.target.slice(),yaw:cam.yaw,pitch:cam.pitch,dist:cam.dist},oldBox:(BASE&&!BASE.cutaway?elementBoxes()[i]:null)};renderRecipe();
+  if(walk.on)exitWalk();editFrame();editFade();}
+function closeEditor(){const S=editState;editOpen=-1;editState=null;renderRecipe();if(S){if(F)upload(F);editCamBack(S);}}
+/* show the element being edited: fly the camera to it and fade everything else */
+let flyAnim=0;function flyCam(to,ms=550){const from={target:cam.target.slice(),yaw:cam.yaw,pitch:cam.pitch,dist:cam.dist},t0=performance.now(),id=++flyAnim;let dy=to.yaw-from.yaw;dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+  const step=now=>{if(id!==flyAnim)return;let u=Math.min(1,(now-t0)/ms);u=u*u*(3-2*u);for(let k=0;k<3;k++)cam.target[k]=from.target[k]+(to.target[k]-from.target[k])*u;cam.yaw=from.yaw+dy*u;cam.pitch=from.pitch+(to.pitch-from.pitch)*u;
+    cam.dist=Math.exp(Math.log(from.dist)+(Math.log(to.dist)-Math.log(from.dist))*u);sortDirty=true;if(u<1)requestAnimationFrame(step);};autoOrbit=false;$('#orbitBtn').setAttribute('aria-pressed','false');requestAnimationFrame(step);}
+function editFrame(){const S=editState;if(!S||!BASE||BASE.cutaway)return;const b=elementBoxes()[S.i];if(!b)return;const c=[(b.lo[0]+b.hi[0])/2,(b.lo[1]+b.hi[1])/2,(b.lo[2]+b.hi[2])/2];
+  const R=Math.max(0.4,Math.hypot(b.hi[0]-b.lo[0],b.hi[1]-b.lo[1],b.hi[2]-b.lo[2])/2),visH=Math.max(120,(H-2*viewShiftTarget()-112))/2,half=Math.min(visH,W/2);
+  const dist=Math.min(400,R*focal/half*1.25+0.3);flyCam({target:c,yaw:cam.yaw,pitch:Math.max(0.25,Math.min(0.9,cam.pitch)),dist});}
+function editFade(){const S=editState;if(!S||!S.fade||!LASTPACK||!F||state.voxel>0||!BASE||!BASE.stats)return;const s=BASE.stats[S.i];if(!s||!s.n||s.start==null)return;
+  const {tex,tw}=LASTPACK,u8=new Uint8Array(tex.buffer),n=F.n,a=s.start,b=s.start+s.n;for(let k=0;k<n;k++)if(k<a||k>=b){const o=4*(16*k+7)+3;u8[o]=Math.round(u8[o]*0.13);}
+  gl.bindTexture(gl.TEXTURE_2D,texture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32UI,tw,tex.length/(4*tw),0,gl.RGBA_INTEGER,gl.UNSIGNED_INT,tex);}
+function editCamBack(S){if(S&&S.camBack)flyCam(S.camBack);}
 function editPreview(){const S=editState;if(!S)return;clearTimeout(S.timer);S.timer=setTimeout(()=>{if(editState!==S)return;CUR.elements[S.i]=JSON.parse(JSON.stringify(S.draft));buildRecipe(CUR,false);},450);}
 function editPanel(){const S=editState,d=S.draft,box=document.createElement('div');box.className='saveas editor';S.node=box;
   const rotNow=()=>Array.isArray(d.rot)?[+d.rot[0]||0,+d.rot[1]||0,+d.rot[2]||0]:[0,+d.yaw||0,0];
@@ -2560,6 +2581,7 @@ function editPanel(){const S=editState,d=S.draft,box=document.createElement('div
   const esc2=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   box.innerHTML=`<b>Editing “${esc2(d.name||d.type)}”</b>
   <label class="mini">Name<input type="text" data-k="name" value="${esc2(d.name||'')}" placeholder="${esc2(d.type)}"></label>
+  <div class="row"><button class="btn" data-a="frame">🎯 Show it</button><label class="toggle mini2" style="flex:1"><span>Fade the rest</span><input type="checkbox" data-fade${S.fade?' checked':''}></label></div>
   <span class="lbl">Size and turning</span>
   <div class="slider"><div class="top"><label class="lbl">Size</label><output data-o="scale"></output></div><input type="range" data-r="scale" min="-2.3" max="2.3" step="0.01"></div>
   <div class="slider"><div class="top"><label class="lbl">Turn</label><output data-o="turn"></output></div><input type="range" data-r="turn" min="-180" max="180" step="1"></div>
@@ -2595,11 +2617,13 @@ function editPanel(){const S=editState,d=S.draft,box=document.createElement('div
     if(k==='scale'){const s=+Math.exp(+r.value).toFixed(3);if(Math.abs(s-1)<0.01)delete d.scale;else d.scale=s;}
     else if(k==='ta'){const v=+r.value/100;d.tintAmount=v;if(v>0&&!d.tint)d.tint=q('[data-k="tint"]').value;if(v===0){delete d.tint;delete d.tintAmount;}}
     else if(k==='br'){const v=+r.value/100;if(Math.abs(v-1)<0.01)delete d.brightness;else d.brightness=v;}else applyRot();editPreview();};});
+  {const fd=q('[data-fade]');if(fd)fd.onchange=()=>{S.fade=fd.checked;if(F)upload(F);editFade();};}
   box.querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>{const a=b.dataset.a;
     if(a==='l90'||a==='r90'){const t=q('[data-r="turn"]');let v=+t.value+(a==='l90'?90:-90);v=((v+540)%360)-180;t.value=v;labels();applyRot();editPreview();}
+    else if(a==='frame'){editFrame();}
     else if(a==='fx'||a==='fy'){const k=a==='fx'?'flipX':'flipY';if(d[k])delete d[k];else d[k]=true;b.setAttribute('aria-pressed',String(!!d[k]));editPreview();}
-    else if(a==='save'){clearTimeout(S.timer);CUR.elements[S.i]=JSON.parse(JSON.stringify(d));const changed=JSON.stringify(S.orig)!==JSON.stringify(d);editOpen=-1;editState=null;buildRecipe(CUR,false);toast(changed?'Saved changes to '+(d.name||d.type)+'.':'No changes to save.');}
-    else if(a==='discard'){clearTimeout(S.timer);CUR.elements[S.i]=S.orig;editOpen=-1;editState=null;buildRecipe(CUR,false);toast('Changes discarded.');}
+    else if(a==='save'){clearTimeout(S.timer);CUR.elements[S.i]=JSON.parse(JSON.stringify(d));const changed=JSON.stringify(S.orig)!==JSON.stringify(d);editOpen=-1;editState=null;editCamBack(S);buildRecipe(CUR,false);toast(changed?'Saved changes to '+(d.name||d.type)+'.':'No changes to save.');}
+    else if(a==='discard'){clearTimeout(S.timer);CUR.elements[S.i]=S.orig;editOpen=-1;editState=null;editCamBack(S);buildRecipe(CUR,false);toast('Changes discarded.');}
     else if(a==='repLib'||a==='repMine'){LIB.replaceFor=S.i;LIB.src=a==='repMine'?'mine':'all';LIB.cat='all';$('#tab-library').click();}
     else if(a==='repAI'){const x=q('[data-ai]');x.hidden=!x.hidden;if(!x.hidden)x.querySelector('textarea').focus();}
     else if(a==='repGo'){const t=q('[data-ai] textarea').value.trim();if(!t){toast('Describe what it should become.');return;}b.disabled=true;busy(true,'Asking the AI for the new element…',true);
@@ -2983,7 +3007,7 @@ function buildLookUI(){const sb=$('#styles');for(const k in LOOK_STYLES){const S
   syncLookUI();}
 
 try{if(initGL()){buildUI();resize();addEventListener('resize',resize);requestAnimationFrame(frame);
-  const start=JSON.parse(JSON.stringify(EXAMPLES.room));buildRecipe(start,true);}}
+  const start=JSON.parse(JSON.stringify(EXAMPLES.scene));buildRecipe(start,true);}}
 catch(err){fail('The splat renderer could not start: '+err.message);}
 
 </script>
@@ -3640,7 +3664,7 @@ function gHud(){const m=GP.m,t=GP.t,mm=Math.floor(t/60),ss=(t%60).toFixed(1).pad
   if(m.mode==='track')s+=` · Lap ${Math.min(GP.lap+1,m.laps)}/${m.laps} · ${Math.round(Math.abs(GP.spd)*3.6)} km/h`;if(GP.deaths)s+=` · ✖ ${GP.deaths}`;$('#ghStats').textContent=s;}
 function gPlayer(){const el=$('#gPlayer'),m=GP.m;const show=GP.on&&walk.on&&(m.mode==='side'||GP.view==='over');el.hidden=!show;if(!show)return;
   const V=lookMatrix(currentEye(),currentTarget()),pt=[walk.p[0],walk.p[1]+0.8,walk.p[2]],cx=V[0]*pt[0]+V[4]*pt[1]+V[8]*pt[2]+V[12],cy=V[1]*pt[0]+V[5]*pt[1]+V[9]*pt[2]+V[13],cz=V[2]*pt[0]+V[6]*pt[1]+V[10]*pt[2]+V[14];
-  if(cz<=0.1){el.hidden=true;return;}const h=Math.max(14,1.6*focal/cz);el.style.height=h+'px';el.style.width=h*0.62+'px';el.style.left=(W/2+focal*cx/cz)+'px';el.style.top=(H/2+focal*cy/cz)+'px';
+  if(cz<=0.1){el.hidden=true;return;}const h=Math.max(14,1.6*focal/cz);el.style.height=h+'px';el.style.width=h*0.62+'px';el.style.left=(W/2+focal*cx/cz)+'px';el.style.top=(H/2-VSH+focal*cy/cz)+'px';
   el.style.transform=`translate(-50%,-50%) scaleX(${m.mode==='side'&&Math.sin(walk.yaw)<0?-1:1})`;el.classList.toggle('hurt',performance.now()-(GP.hurtT||0)<700);}
 function gTick(dt){const m=GP.m;if(!GP.done)GP.t+=dt;const p=walk.p,c=[p[0],p[1]+0.8,p[2]],tile=m.tile||1;
   for(const pk of m.pickups||[]){if(GP.got.has(pk.gid))continue;if(Math.hypot(c[0]-pk.pos[0],c[1]-pk.pos[1],c[2]-pk.pos[2])<Math.max(0.9,tile*0.55)){GP.got.add(pk.gid);hideGid(pk.gid);
@@ -3680,5 +3704,174 @@ gShow();
 
 </script>
 
+<script>
+/* ===== 3D model export: splats → solid surface mesh (GLB / OBJ / STL) =====
+   How it works: every splat is spread into a 3D grid as a soft blob of "stuff" (its opacity, shape and colour).
+   The surface is drawn where the stuff crosses a threshold (Surface Nets), smoothed, and coloured from the splats. */
+const MESH_FX=new Set(['aurora','clouds','dust','explosion','fire','fireflies','fog','horizon','light','magic','moon','rain','smoke','snow','sparks','stars','sun']);
+const MESH_RES={low:50,medium:85,high:130};
+const MESH_ARCH=new Set(['room','plan','floorplan','building','wall','roof','stairs','column','arch','platform','floor','pit']);
+const MESH={detail:'medium',fx:false,smooth:true,mm:120,last:null};
+const meshTick=()=>new Promise(r=>setTimeout(r,0));
+
+function meshPart(F,a,b,res,minCell,smooth){
+  const p=F.p,s=F.s,q=F.q,c=F.c;let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9],cnt=0;
+  for(let i=a;i<b;i++){if(c[i*4+3]<0.08)continue;cnt++;for(let k=0;k<3;k++){const v=p[i*3+k];if(v<lo[k])lo[k]=v;if(v>hi[k])hi[k]=v;}}
+  if(cnt<6)return null;
+  const ext=Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2],0.05);let cell=Math.max(ext/res,minCell||0);
+  const dimsOf=()=>[0,1,2].map(k=>Math.ceil((hi[k]-lo[k])/cell)+7);let dm=dimsOf();while(dm[0]*dm[1]*dm[2]>3.2e6){cell*=1.12;dm=dimsOf();}
+  const [nx,ny,nz]=dm,nxy=nx*ny,N=nxy*nz,ox=lo[0]-3*cell,oy=lo[1]-3*cell,oz=lo[2]-3*cell;
+  const D=new Float32Array(N),CR=new Float32Array(N),CG=new Float32Array(N),CB=new Float32Array(N),sMin=cell*0.6;
+  /* 1. spread each splat into the grid as a Gaussian blob */
+  for(let i=a;i<b;i++){const al=c[i*4+3];if(al<0.08)continue;
+    const w=q[i*4],x=q[i*4+1],y=q[i*4+2],z=q[i*4+3],ql=Math.hypot(w,x,y,z)||1;const qw=w/ql,qx=x/ql,qy=y/ql,qz=z/ql;
+    const R0=1-2*(qy*qy+qz*qz),R1=2*(qx*qy-qw*qz),R2=2*(qx*qz+qw*qy),R3=2*(qx*qy+qw*qz),R4=1-2*(qx*qx+qz*qz),R5=2*(qy*qz-qw*qx),R6=2*(qx*qz-qw*qy),R7=2*(qy*qz+qw*qx),R8=1-2*(qx*qx+qy*qy);
+    const sx=Math.max(s[i*3],sMin),sy=Math.max(s[i*3+1],sMin),sz=Math.max(s[i*3+2],sMin),a0=1/(sx*sx),a1=1/(sy*sy),a2=1/(sz*sz),v0=sx*sx,v1=sy*sy,v2=sz*sz;
+    const I00=R0*R0*a0+R1*R1*a1+R2*R2*a2,I11=R3*R3*a0+R4*R4*a1+R5*R5*a2,I22=R6*R6*a0+R7*R7*a1+R8*R8*a2,I01=R0*R3*a0+R1*R4*a1+R2*R5*a2,I02=R0*R6*a0+R1*R7*a1+R2*R8*a2,I12=R3*R6*a0+R4*R7*a1+R5*R8*a2;
+    const smax=2.2*Math.max(sx,sy,sz),ex=Math.min(smax,2.2*Math.sqrt(R0*R0*v0+R1*R1*v1+R2*R2*v2)),ey=Math.min(smax,2.2*Math.sqrt(R3*R3*v0+R4*R4*v1+R5*R5*v2)),ez=Math.min(smax,2.2*Math.sqrt(R6*R6*v0+R7*R7*v1+R8*R8*v2));
+    const px=p[i*3],py=p[i*3+1],pz=p[i*3+2],r=c[i*4],g=c[i*4+1],bl=c[i*4+2];
+    const x0=Math.max(0,Math.floor((px-ex-ox)/cell)),x1=Math.min(nx-1,Math.ceil((px+ex-ox)/cell)),y0=Math.max(0,Math.floor((py-ey-oy)/cell)),y1=Math.min(ny-1,Math.ceil((py+ey-oy)/cell)),z0=Math.max(0,Math.floor((pz-ez-oz)/cell)),z1=Math.min(nz-1,Math.ceil((pz+ez-oz)/cell));
+    for(let k=z0;k<=z1;k++){const dz=oz+k*cell-pz;for(let j=y0;j<=y1;j++){const dy=oy+j*cell-py,base=k*nxy+j*nx,cyz=I11*dy*dy+I22*dz*dz+2*I12*dy*dz,lin=2*(I01*dy+I02*dz);
+      for(let ii=x0;ii<=x1;ii++){const dx=ox+ii*cell-px,e=I00*dx*dx+lin*dx+cyz;if(e>5)continue;const wt=al*Math.exp(-0.5*e),o=base+ii;D[o]+=wt;CR[o]+=wt*r;CG[o]+=wt*g;CB[o]+=wt*bl;}}}}
+  /* 2. soften the field a little so gaps between splats close */
+  const blur=A=>{const T=new Float32Array(N);for(const [st,n] of [[1,nx],[nx,ny],[nxy,nz]]){T.set(A);for(let o=0;o<N;o++){const ax=Math.floor(o/st)%n;const l=ax>0?T[o-st]:T[o],r=ax<n-1?T[o+st]:T[o];A[o]=0.25*l+0.5*T[o]+0.25*r;}}};
+  blur(D);blur(CR);blur(CG);blur(CB);
+  /* 3. fill closed hollows (a ball becomes solid, a room with a door stays open), so each shell has one outside surface */
+  const iso=0.3;{const seen=new Uint8Array(N),stack=new Int32Array(N);let sp=0;const push=o=>{if(!seen[o]&&D[o]<=iso){seen[o]=1;stack[sp++]=o;}};
+    for(let k=0;k<nz;k++)for(let j=0;j<ny;j++){push(k*nxy+j*nx);push(k*nxy+j*nx+nx-1);}for(let k=0;k<nz;k++)for(let i=0;i<nx;i++){push(k*nxy+i);push(k*nxy+(ny-1)*nx+i);}for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){push(j*nx+i);push((nz-1)*nxy+j*nx+i);}
+    while(sp){const o=stack[--sp],i=o%nx,j=Math.floor(o/nx)%ny,k=Math.floor(o/nxy);if(i>0)push(o-1);if(i<nx-1)push(o+1);if(j>0)push(o-nx);if(j<ny-1)push(o+nx);if(k>0)push(o-nxy);if(k<nz-1)push(o+nxy);}
+    for(let o=0;o<N;o++)if(!seen[o]&&D[o]<=iso)D[o]=iso*3;}
+  /* 4. Surface Nets: one vertex per cube that the surface passes through */
+  const VI=new Int32Array(N).fill(-1),P=[],C=[];const EDGES=[[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]];const CO=[[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1]];
+  const val=new Float32Array(8);
+  for(let k=0;k<nz-1;k++)for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){let mask=0;const o=k*nxy+j*nx+i;
+    for(let m=0;m<8;m++){const v=D[o+CO[m][0]+CO[m][1]*nx+CO[m][2]*nxy];val[m]=v;if(v>iso)mask|=1<<m;}
+    if(mask===0||mask===255)continue;let vx=0,vy=0,vz=0,ne=0;
+    for(const [e0,e1] of EDGES){const in0=(mask>>e0)&1,in1=(mask>>e1)&1;if(in0===in1)continue;const t=(iso-val[e0])/(val[e1]-val[e0]);
+      vx+=CO[e0][0]+(CO[e1][0]-CO[e0][0])*t;vy+=CO[e0][1]+(CO[e1][1]-CO[e0][1])*t;vz+=CO[e0][2]+(CO[e1][2]-CO[e0][2])*t;ne++;}
+    VI[o]=P.length/3;P.push(ox+(i+vx/ne)*cell,oy+(j+vy/ne)*cell,oz+(k+vz/ne)*cell);
+    let sw=0,cr=0,cg=0,cb=0;for(let m=0;m<8;m++){const oo=o+CO[m][0]+CO[m][1]*nx+CO[m][2]*nxy,dd=D[oo];if(dd>0){sw+=dd;cr+=CR[oo];cg+=CG[oo];cb+=CB[oo];}}
+    C.push(sw?cr/sw:0.5,sw?cg/sw:0.5,sw?cb/sw:0.5);}
+  const T=[];
+  for(let k=1;k<nz-1;k++)for(let j=1;j<ny-1;j++)for(let i=1;i<nx-1;i++){const o=k*nxy+j*nx+i,inside=D[o]>iso;
+    /* edge along x: cubes around it differ in y,z */
+    if(inside!==(D[o+1]>iso)){const q0=VI[o-nx-nxy],q1=VI[o-nxy],q2=VI[o],q3=VI[o-nx];if(q0>=0&&q1>=0&&q2>=0&&q3>=0)inside?T.push(q0,q1,q2,q0,q2,q3):T.push(q0,q2,q1,q0,q3,q2);}
+    if(inside!==(D[o+nx]>iso)){const q0=VI[o-1-nxy],q1=VI[o-1],q2=VI[o],q3=VI[o-nxy];if(q0>=0&&q1>=0&&q2>=0&&q3>=0)inside?T.push(q0,q1,q2,q0,q2,q3):T.push(q0,q2,q1,q0,q3,q2);}
+    if(inside!==(D[o+nxy]>iso)){const q0=VI[o-1-nx],q1=VI[o-nx],q2=VI[o],q3=VI[o-1];if(q0>=0&&q1>=0&&q2>=0&&q3>=0)inside?T.push(q0,q1,q2,q0,q2,q3):T.push(q0,q2,q1,q0,q3,q2);}}
+  let nv=P.length/3;if(!T.length)return null;
+  /* 5. drop specks: pieces with only a few vertices */
+  const par=new Int32Array(nv);for(let v=0;v<nv;v++)par[v]=v;const fd=v=>{while(par[v]!==v){par[v]=par[par[v]];v=par[v];}return v;};
+  for(let t=0;t<T.length;t+=3){const a1=fd(T[t]),b1=fd(T[t+1]),c1=fd(T[t+2]);par[b1]=a1;par[fd(c1)]=a1;}
+  const csz=new Int32Array(nv);for(let v=0;v<nv;v++)csz[fd(v)]++;const keepV=v=>csz[fd(v)]>=16;
+  const remap=new Int32Array(nv).fill(-1),P2=[],C2=[];let m2=0;for(let v=0;v<nv;v++)if(keepV(v)){remap[v]=m2++;P2.push(P[v*3],P[v*3+1],P[v*3+2]);C2.push(C[v*3],C[v*3+1],C[v*3+2]);}
+  const T2=[];for(let t=0;t<T.length;t+=3){const a1=remap[T[t]],b1=remap[T[t+1]],c1=remap[T[t+2]];if(a1>=0&&b1>=0&&c1>=0&&a1!==b1&&b1!==c1&&a1!==c1)T2.push(a1,b1,c1);}
+  nv=m2;if(!T2.length)return null;const pos=new Float32Array(P2),tri=new Uint32Array(T2);
+  /* 6. smooth (Taubin: no shrinking) */
+  if(smooth){const nb=new Int32Array(nv),acc=new Float32Array(nv*3);const pass=f=>{acc.fill(0);nb.fill(0);
+      for(let t=0;t<tri.length;t+=3)for(let e=0;e<3;e++){const u=tri[t+e],v=tri[t+(e+1)%3];for(let k=0;k<3;k++){acc[u*3+k]+=pos[v*3+k];acc[v*3+k]+=pos[u*3+k];}nb[u]++;nb[v]++;}
+      for(let v=0;v<nv;v++)if(nb[v])for(let k=0;k<3;k++)pos[v*3+k]+=f*(acc[v*3+k]/nb[v]-pos[v*3+k]);};
+    for(let it=0;it<3;it++){pass(0.5);pass(-0.53);}}
+  /* 7. normals from the faces, colours as bytes */
+  const nor=new Float32Array(nv*3);for(let t=0;t<tri.length;t+=3){const a1=tri[t]*3,b1=tri[t+1]*3,c1=tri[t+2]*3;const ux=pos[b1]-pos[a1],uy=pos[b1+1]-pos[a1+1],uz=pos[b1+2]-pos[a1+2],wx=pos[c1]-pos[a1],wy=pos[c1+1]-pos[a1+1],wz=pos[c1+2]-pos[a1+2];
+    const fx=uy*wz-uz*wy,fy=uz*wx-ux*wz,fz=ux*wy-uy*wx;for(const v of [a1,b1,c1]){nor[v]+=fx;nor[v+1]+=fy;nor[v+2]+=fz;}}
+  for(let v=0;v<nv;v++){const l=Math.hypot(nor[v*3],nor[v*3+1],nor[v*3+2])||1;nor[v*3]/=l;nor[v*3+1]/=l;nor[v*3+2]/=l;}
+  const col=new Uint8Array(nv*4);for(let v=0;v<nv;v++){for(let k=0;k<3;k++)col[v*4+k]=Math.max(0,Math.min(255,Math.round(C2[v*3+k]*255)));col[v*4+3]=255;}
+  return {pos,nor,col,tri,cell};}
+
+/* Which source to mesh: the styled splats when they line up with the built ones (no voxel style), else the plain build */
+function meshSource(){if(!BASE)return null;return (F&&F.n===BASE.n)?F:BASE;}
+async function buildMeshes(opts,onProg){const src=meshSource();if(!src)throw new Error('Build something first.');if(BASE.cutaway)throw new Error('Cutaway view is on, so the roof and upper floors are hidden. Turn it off in the Plan tab first.');
+  const res=MESH_RES[opts.detail]||140,list=[];const st=BASE.stats||[];
+  CUR.elements.forEach((e,i)=>{const s=st[i];if(!e||e.hidden||!s||!s.n||s.start==null)return;const ty=String(e.type).toLowerCase();if(!opts.fx&&MESH_FX.has(ty))return;list.push({i,ty,name:String(e.name||e.type),s});});
+  if(!list.length)throw new Error(opts.fx?'Nothing to turn into a mesh.':'Only effects here (fire, sky, particles). Turn on Include effects.');
+  let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const it of list){const {start,n}=it.s;for(let k=start;k<start+n;k+=7)for(let a=0;a<3;a++){const v=src.p[k*3+a];if(v<lo[a])lo[a]=v;if(v>hi[a])hi[a]=v;}}
+  const sceneCell=Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2],0.1)/(res*2.2);const parts=[];
+  for(let k=0;k<list.length;k++){const it=list[k];if(onProg)onProg(k/list.length,it.name);await meshTick();const m=meshPart(src,it.s.start,it.s.start+it.s.n,MESH_ARCH.has(it.ty)?res*1.7:res,sceneCell,opts.smooth);if(m)parts.push({name:it.name,...m});}
+  if(!parts.length)throw new Error('The splats were too sparse to make a surface. Try Dense detail in the Look tab, or Low mesh detail.');return parts;}
+async function meshOneElement(Fx,name,opts){const m=meshPart(Fx,0,Fx.n,MESH_RES[opts.detail]||140,0,opts.smooth);if(!m)throw new Error('Too few splats to make a surface.');return [{name,...m}];}
+const meshCount=parts=>parts.reduce((a,p)=>[a[0]+p.pos.length/3,a[1]+p.tri.length/3],[0,0]);
+
+/* ---------- writers ---------- */
+function writeGLB(parts,title){const lin=new Uint8Array(256);for(let i=0;i<256;i++){const v=i/255;lin[i]=Math.round(255*(v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4)));}
+  const chunks=[],views=[],accs=[],meshes=[],nodes=[];let off=0;
+  const add=(arr,target)=>{const pad=(4-off%4)%4;if(pad){chunks.push(new Uint8Array(pad));off+=pad;}const u=new Uint8Array(arr.buffer,arr.byteOffset,arr.byteLength);chunks.push(u);views.push({buffer:0,byteOffset:off,byteLength:u.byteLength,target});off+=u.byteLength;return views.length-1;};
+  parts.forEach((p,k)=>{const n=p.pos.length/3,mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];for(let v=0;v<n;v++)for(let a=0;a<3;a++){const x=p.pos[v*3+a];if(x<mn[a])mn[a]=x;if(x>mx[a])mx[a]=x;}
+    const cl=new Uint8Array(p.col.length);for(let v=0;v<p.col.length;v++)cl[v]=(v&3)===3?255:lin[p.col[v]];
+    accs.push({bufferView:add(p.pos,34962),componentType:5126,count:n,type:'VEC3',min:mn,max:mx});const ap=accs.length-1;
+    accs.push({bufferView:add(p.nor,34962),componentType:5126,count:n,type:'VEC3'});const an=accs.length-1;
+    accs.push({bufferView:add(cl,34962),componentType:5121,normalized:true,count:n,type:'VEC4'});const ac=accs.length-1;
+    accs.push({bufferView:add(p.tri,34963),componentType:5125,count:p.tri.length,type:'SCALAR'});const ai=accs.length-1;
+    meshes.push({name:p.name,primitives:[{attributes:{POSITION:ap,NORMAL:an,COLOR_0:ac},indices:ai,material:0}]});nodes.push({name:p.name,mesh:k});});
+  const pad=(4-off%4)%4;if(pad){chunks.push(new Uint8Array(pad));off+=pad;}
+  const json={asset:{version:'2.0',generator:'Splat Studio'},scene:0,scenes:[{name:title,nodes:nodes.map((_,i)=>i)}],nodes,meshes,
+    materials:[{name:'Vertex colours',pbrMetallicRoughness:{baseColorFactor:[1,1,1,1],metallicFactor:0,roughnessFactor:0.9},doubleSided:true}],accessors:accs,bufferViews:views,buffers:[{byteLength:off}]};
+  let js=new TextEncoder().encode(JSON.stringify(json));const jp=(4-js.length%4)%4;if(jp){const j2=new Uint8Array(js.length+jp);j2.set(js);j2.fill(32,js.length);js=j2;}
+  const total=12+8+js.length+8+off,out=new Uint8Array(total),dv=new DataView(out.buffer);dv.setUint32(0,0x46546C67,true);dv.setUint32(4,2,true);dv.setUint32(8,total,true);
+  dv.setUint32(12,js.length,true);dv.setUint32(16,0x4E4F534A,true);out.set(js,20);let o=20+js.length;dv.setUint32(o,off,true);dv.setUint32(o+4,0x004E4942,true);o+=8;for(const c of chunks){out.set(c,o);o+=c.length;}return out;}
+function writeOBJ(parts,title){const L=['# '+title+' — made with Splat Studio','# Units: metres, Y-up. Vertex colours follow each position (v x y z r g b).'];let base=1;const f=x=>+x.toFixed(4);
+  for(const p of parts){const n=p.pos.length/3;L.push('o '+p.name.replace(/\s+/g,'_'));
+    for(let v=0;v<n;v++)L.push('v '+f(p.pos[v*3])+' '+f(p.pos[v*3+1])+' '+f(p.pos[v*3+2])+' '+(p.col[v*4]/255).toFixed(3)+' '+(p.col[v*4+1]/255).toFixed(3)+' '+(p.col[v*4+2]/255).toFixed(3));
+    for(let v=0;v<n;v++)L.push('vn '+p.nor[v*3].toFixed(3)+' '+p.nor[v*3+1].toFixed(3)+' '+p.nor[v*3+2].toFixed(3));
+    for(let t=0;t<p.tri.length;t+=3){const a=p.tri[t]+base,b=p.tri[t+1]+base,c=p.tri[t+2]+base;L.push('f '+a+'//'+a+' '+b+'//'+b+' '+c+'//'+c);}base+=n;}
+  return new TextEncoder().encode(L.join('\n')+'\n');}
+function writeSTL(parts,mm){let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const p of parts)for(let v=0;v<p.pos.length;v+=3)for(let a=0;a<3;a++){const x=p.pos[v+a];if(x<lo[a])lo[a]=x;if(x>hi[a])hi[a]=x;}
+  const k=(mm||120)/Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2],1e-6),cx=(lo[0]+hi[0])/2,cz=(lo[2]+hi[2])/2;
+  /* Y-up metres → Z-up millimetres, centred, resting on the bed */
+  const tf=(p,v)=>[(p[v]-cx)*k,-(p[v+2]-cz)*k,(p[v+1]-lo[1])*k];
+  const nt=parts.reduce((a,p)=>a+p.tri.length/3,0),out=new ArrayBuffer(84+nt*50),dv=new DataView(out);const hdr='Splat Studio STL, millimetres, Z up';for(let i=0;i<hdr.length;i++)dv.setUint8(i,hdr.charCodeAt(i));dv.setUint32(80,nt,true);let o=84;
+  for(const p of parts)for(let t=0;t<p.tri.length;t+=3){const A=tf(p.pos,p.tri[t]*3),B=tf(p.pos,p.tri[t+1]*3),Cc=tf(p.pos,p.tri[t+2]*3);const n=norm(cross(sub(B,A),sub(Cc,A)));
+    for(const v of [n,A,B,Cc])for(let a=0;a<3;a++){dv.setFloat32(o,v[a],true);o+=4;}dv.setUint16(o,0,true);o+=2;}
+  return new Uint8Array(out);}
+
+/* ---------- quick software render, so people see what the mesh looks like before saving ---------- */
+function meshPreview(parts,cv){const W=cv.width,H=cv.height,x=cv.getContext('2d'),img=x.createImageData(W,H),px=img.data,zb=new Float32Array(W*H).fill(Infinity);
+  for(let i=0;i<W*H;i++){const t=Math.floor(i/W)/H;px[i*4]=24+18*t;px[i*4+1]=21+16*t;px[i*4+2]=36+26*t;px[i*4+3]=255;}
+  let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const p of parts)for(let v=0;v<p.pos.length;v+=3)for(let a=0;a<3;a++){const q=p.pos[v+a];if(q<lo[a])lo[a]=q;if(q>hi[a])hi[a]=q;}
+  const ctr=[(lo[0]+hi[0])/2,(lo[1]+hi[1])/2,(lo[2]+hi[2])/2],rad=Math.max(0.1,Math.hypot(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2])/2),dir=norm(sub(orbitEye(),cam.target)),f=0.5*H/Math.tan(30*Math.PI/180),dist=rad*f/(0.5*Math.min(W,H))*1.08;
+  const eye=[ctr[0]+dir[0]*dist,ctr[1]+dir[1]*dist,ctr[2]+dir[2]*dist],V=lookMatrix(eye,ctr),Ld=norm([0.45,0.85,0.35]);
+  for(const p of parts){const n=p.pos.length/3,sx=new Float32Array(n),sy=new Float32Array(n),sz=new Float32Array(n);
+    for(let v=0;v<n;v++){const X=p.pos[v*3],Y=p.pos[v*3+1],Z=p.pos[v*3+2],cx=V[0]*X+V[4]*Y+V[8]*Z+V[12],cy=V[1]*X+V[5]*Y+V[9]*Z+V[13],cz=V[2]*X+V[6]*Y+V[10]*Z+V[14];sz[v]=cz;sx[v]=W/2+f*cx/cz;sy[v]=H/2+f*cy/cz;}
+    for(let t=0;t<p.tri.length;t+=3){const a=p.tri[t],b=p.tri[t+1],c=p.tri[t+2];if(sz[a]<0.05||sz[b]<0.05||sz[c]<0.05)continue;
+      const ar=(sx[b]-sx[a])*(sy[c]-sy[a])-(sx[c]-sx[a])*(sy[b]-sy[a]);if(Math.abs(ar)<1e-9)continue;
+      const nx=(p.nor[a*3]+p.nor[b*3]+p.nor[c*3]),ny=(p.nor[a*3+1]+p.nor[b*3+1]+p.nor[c*3+1]),nz=(p.nor[a*3+2]+p.nor[b*3+2]+p.nor[c*3+2]),nl=Math.hypot(nx,ny,nz)||1;
+      let sh=(nx*Ld[0]+ny*Ld[1]+nz*Ld[2])/nl;sh=0.38+0.62*Math.abs(sh);
+      const R=(p.col[a*4]+p.col[b*4]+p.col[c*4])/3*sh,G=(p.col[a*4+1]+p.col[b*4+1]+p.col[c*4+1])/3*sh,B=(p.col[a*4+2]+p.col[b*4+2]+p.col[c*4+2])/3*sh;
+      const x0=Math.max(0,Math.floor(Math.min(sx[a],sx[b],sx[c]))),x1=Math.min(W-1,Math.ceil(Math.max(sx[a],sx[b],sx[c]))),y0=Math.max(0,Math.floor(Math.min(sy[a],sy[b],sy[c]))),y1=Math.min(H-1,Math.ceil(Math.max(sy[a],sy[b],sy[c])));
+      if(x1-x0>W||y1-y0>H)continue;
+      for(let yy=y0;yy<=y1;yy++)for(let xx=x0;xx<=x1;xx++){const X=xx+0.5,Y=yy+0.5;
+        const w0=((sx[b]-X)*(sy[c]-Y)-(sx[c]-X)*(sy[b]-Y))/ar,w1=((sx[c]-X)*(sy[a]-Y)-(sx[a]-X)*(sy[c]-Y))/ar,w2=1-w0-w1;if(w0<0||w1<0||w2<0)continue;
+        const z=w0*sz[a]+w1*sz[b]+w2*sz[c],o=yy*W+xx;if(z>=zb[o])continue;zb[o]=z;px[o*4]=R;px[o*4+1]=G;px[o*4+2]=B;}}}
+  x.putImageData(img,0,0);}
+
+/* ---------- Export tab ---------- */
+(function(){const box=document.createElement('div');box.className='group';box.id='meshBox';
+  box.innerHTML=`<span class="lbl">3D model (mesh)</span>
+  <p class="note">Turns the splats into a solid surface with colours, for Blender, Unity, Godot, three.js, phone 3D viewers and 3D printing. Each element becomes its own object. Meshes made from splats come out soft, like clay: thin parts such as railings, leaves, rope and lettering can blur or disappear.</p>
+  <div class="seg" id="meshDetail"><button data-v="low">Low<small>small file</small></button><button data-v="medium" aria-pressed="true">Medium</button><button data-v="high">High<small>slower</small></button></div>
+  <label class="toggle" for="meshFx"><span>Include effects<br><small class="note">Fire, smoke, sky, stars, rain and glows turn into lumps as a solid, so they're left out unless you tick this</small></span><input type="checkbox" id="meshFx"></label>
+  <label class="toggle" for="meshSmooth"><span>Smooth surface</span><input type="checkbox" id="meshSmooth" checked></label>
+  <button class="btn" id="meshMake">Preview the mesh</button>
+  <canvas id="meshCv" width="640" height="420" style="width:100%;border-radius:10px;border:1px solid var(--line);display:block" hidden></canvas>
+  <p class="status" id="meshInfo"></p>
+  <div class="fmt"><h4>.glb<em>3D model</em></h4><button class="btn" data-mesh="glb">Save</button><p>The modern standard. Opens in Blender, Unity, Godot, three.js, Windows 3D Viewer and on phones. Colours included, metres, Y-up.</p></div>
+  <div class="fmt"><h4>.obj</h4><button class="btn" data-mesh="obj">Save</button><p>For older programs. Colours are stored per vertex, which Blender and MeshLab read; some programs ignore them.</p></div>
+  <div class="fmt"><h4>.stl<em>3D print</em></h4><button class="btn" data-mesh="stl">Save</button><p>One solid for slicers like Cura, PrusaSlicer and Bambu Studio. No colours. Z-up, millimetres, resting on the bed.</p></div>
+  <label class="mini">3D print size: longest side (mm)<input id="meshMM" type="number" min="10" max="1000" step="5" value="120"></label>`;
+  const anchor=document.querySelectorAll('#pane-export .fmt')[1];anchor.after(box);
+  const opts=()=>({detail:MESH.detail,fx:$('#meshFx').checked,smooth:$('#meshSmooth').checked});
+  $('#meshDetail').querySelectorAll('button').forEach(b=>b.onclick=()=>{MESH.detail=b.dataset.v;$('#meshDetail').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});
+  const key=()=>JSON.stringify(opts());
+  async function getParts(){const o=opts(),k=key();if(MESH.last&&MESH.last.B===BASE&&MESH.last.F===F&&MESH.last.k===k)return MESH.last.parts;
+    busy(true,'Making the mesh…');const t0=performance.now();
+    try{const parts=await buildMeshes(o,(f,nm)=>{$('#busyBar').style.width=Math.round(5+f*95)+'%';$('#busyT').textContent='Making the mesh: '+nm;});MESH.last={B:BASE,F,k,parts,ms:performance.now()-t0};return parts;}finally{busy(false);}}
+  const info=parts=>{const [v,t]=meshCount(parts);$('#meshInfo').textContent=parts.length+' object'+(parts.length>1?'s':'')+' · '+(t>=1000?Math.round(t/1000)+'k':t)+' triangles · '+(v>=1000?Math.round(v/1000)+'k':v)+' vertices · about '+(Math.max(0.1,(v*28+t*12)/1048576)).toFixed(1)+' MB as .glb';};
+  $('#meshMake').onclick=async()=>{try{const parts=await getParts();const cv=$('#meshCv');cv.hidden=false;meshPreview(parts,cv);info(parts);}catch(err){toast(err.message,true);}};
+  box.querySelectorAll('[data-mesh]').forEach(b=>b.onclick=async()=>{const f=b.dataset.mesh,old=b.textContent;b.disabled=true;b.textContent='…';
+    try{const parts=await getParts();info(parts);const base=slug(),title=(CUR&&CUR.title)||'scene';let name,bytes;
+      if(f==='glb'){name=base+'.glb';bytes=writeGLB(parts,title);}else if(f==='obj'){name=base+'.obj';bytes=writeOBJ(parts,title);}else{name=base+'.stl';bytes=writeSTL(parts,+$('#meshMM').value||120);}
+      await saveFile(name,bytes);}catch(err){toast('Mesh export failed: '+err.message,true);}b.disabled=false;b.textContent=old;});
+})();
+
+</script>
 </body>
 </html>
